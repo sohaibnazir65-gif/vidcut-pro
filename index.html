@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>VidCut Pro - Final Edition</title>
+    <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.12.6/dist/umd/ffmpeg.js"></script>
+    <style>
+        /* Existing Professional Dark UI */
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: sans-serif; }
+        body { background: #0a0a0a; color: white; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+        .header { padding: 15px; background: #111; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #222; }
+        .logo { color: #007bff; font-weight: bold; font-size: 1.2rem; }
+        .btn-import { background: #007bff; color: white; border: none; padding: 8px 20px; border-radius: 20px; cursor: pointer; }
+        .preview-wrapper { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; background: black; }
+        .preview-container { width: 95%; max-width: 600px; aspect-ratio: 16/9; background: #111; border-radius: 12px; overflow: hidden; display: flex; justify-content: center; align-items: center; border: 1px solid #222; }
+        video { width: 100%; height: 100%; object-fit: contain; }
+        .filter-bar { width: 100%; padding: 10px; display: flex; gap: 10px; overflow-x: auto; background: #0a0a0a; border-top: 1px solid #222; }
+        .filter-btn { background: #1a1a1a; color: #ccc; border: 1px solid #333; padding: 6px 15px; border-radius: 15px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+        .controls-box { background: #111; padding: 20px; border-top: 1px solid #222; }
+        .time-info { display: flex; justify-content: space-between; color: #888; font-size: 12px; margin-bottom: 5px; }
+        .slider-container { position: relative; height: 30px; margin: 10px 0; }
+        .range-slider { position: absolute; width: 100%; height: 6px; -webkit-appearance: none; background: #222; border-radius: 3px; pointer-events: none; }
+        .range-slider::-webkit-slider-thumb { -webkit-appearance: none; height: 22px; width: 12px; background: #007bff; border-radius: 2px; cursor: pointer; pointer-events: auto; }
+        .action-panel { padding: 15px; background: #0a0a0a; border-top: 1px solid #222; }
+        .btn-ad { background: #1a1a1a; color: #ffcc00; border: 1px solid #ffcc00; width: 100%; padding: 10px; border-radius: 8px; margin-bottom: 10px; cursor: pointer; }
+        .btn-export { background: linear-gradient(45deg, #007bff, #00cc66); color: white; border: none; width: 100%; padding: 15px; border-radius: 8px; font-weight: bold; cursor: pointer; }
+        .btn-export.locked { opacity: 0.5; cursor: not-allowed; }
+        .toast { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #333; color: white; padding: 10px 20px; border-radius: 30px; font-size: 14px; z-index: 9999; border: 1px solid #444; }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div class="logo">◢ VIDCUT PRO</div>
+        <button class="btn-import" id="uploadBtn">Import Video</button>
+    </div>
+
+    <div class="preview-wrapper">
+        <div class="preview-container">
+            <video id="vPlayer" style="display:none"></video>
+            <p id="placeholderText" style="color:#555">No Video Selected</p>
+        </div>
+    </div>
+
+    <div class="filter-bar">
+        <button class="filter-btn" onclick="applyFilter('none')">Original</button>
+        <button class="filter-btn" onclick="applyFilter('grayscale(100%)')">B&W</button>
+        <button class="filter-btn" onclick="applyFilter('sepia(100%)')">Vintage</button>
+        <button class="filter-btn" onclick="applyFilter('brightness(1.5)')">Vivid</button>
+    </div>
+
+    <div class="controls-box">
+        <div class="time-info">
+            <span>Start: <b id="sVal">0</b>s</span>
+            <span>End: <b id="eVal">0</b>s</span>
+        </div>
+        <div class="slider-container">
+            <input type="range" id="tIn" class="range-slider" min="0" max="100" value="0">
+            <input type="range" id="tOut" class="range-slider" min="0" max="100" value="100">
+        </div>
+    </div>
+
+    <div class="action-panel">
+        <div style="display:flex; justify-content:space-between; margin-bottom:10px; font-size:12px; color:#888;">
+            <span>Credits: <span id="cCount">0/5</span></span>
+            <span id="lockStat">Status: Locked</span>
+        </div>
+        <button class="btn-ad" id="watchAd">📺 Watch Ad to Unlock (+1)</button>
+        <button class="btn-export locked" id="exportBtn">EXPORT & SAVE</button>
+    </div>
+
+    <script>
+        const { FFmpeg } = FFmpegWASM;
+        let ffmpeg = null;
+        let credits = parseInt(localStorage.getItem('v_credits') || '0');
+        let isUnlocked = localStorage.getItem('v_unlocked') === 'true';
+        let vFile = null;
+
+        const v = document.getElementById('vPlayer');
+        const tIn = document.getElementById('tIn');
+        const tOut = document.getElementById('tOut');
+
+        function toast(m) {
+            const t = document.createElement('div'); t.className='toast'; t.innerText=m;
+            document.body.appendChild(t); setTimeout(()=>t.remove(), 3000);
+        }
+
+        function updateUI() {
+            document.getElementById('cCount').innerText = isUnlocked ? "PRO" : credits + "/5";
+            document.getElementById('lockStat').innerText = isUnlocked ? "PRO UNLOCKED" : "LOCKED";
+            if(isUnlocked) {
+                document.getElementById('exportBtn').classList.remove('locked');
+                document.getElementById('watchAd').style.display = 'none';
+            }
+        }
+
+        document.getElementById('watchAd').onclick = () => {
+            toast("📺 Watching Ad... (3s)");
+            setTimeout(() => {
+                credits++;
+                localStorage.setItem('v_credits', credits);
+                if(credits >= 5) {
+                    isUnlocked = true;
+                    localStorage.setItem('v_unlocked', 'true');
+                    toast("🎉 CONGRATS! Pro Unlocked Forever.");
+                } else {
+                    toast(`✅ Credit Added! (${credits}/5)`);
+                }
+                updateUI();
+            }, 3000);
+        };
+
+        document.getElementById('uploadBtn').onclick = () => {
+            const input = document.createElement('input');
+            input.type = 'file'; input.accept = 'video/*';
+            input.onchange = (e) => {
+                vFile = e.target.files[0];
+                v.src = URL.createObjectURL(vFile);
+                v.style.display = 'block';
+                document.getElementById('placeholderText').style.display='none';
+                v.onloadedmetadata = () => {
+                    tIn.max = tOut.max = v.duration;
+                    tOut.value = v.duration;
+                    document.getElementById('eVal').innerText = v.duration.toFixed(1);
+                };
+            };
+            input.click();
+        };
+
+        tIn.oninput = () => { v.currentTime = tIn.value; document.getElementById('sVal').innerText = parseFloat(tIn.value).toFixed(1); };
+        tOut.oninput = () => { v.currentTime = tOut.value; document.getElementById('eVal').innerText = parseFloat(tOut.value).toFixed(1); };
+
+        function applyFilter(f) { v.style.filter = f; toast("Filter Preview Applied"); }
+
+        document.getElementById('exportBtn').onclick = async () => {
+            if(!isUnlocked) return toast("🔒 Watch 5 Ads to Unlock Export!");
+            if(!vFile) return toast("⚠️ Please import a video first!");
+
+            toast("⚙️ Loading Engine... (First time takes longer)");
+            if(!ffmpeg) {
+                ffmpeg = new FFmpeg();
+                await ffmpeg.load({
+                    coreURL: "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.js",
+                });
+            }
+
+            toast("🚀 Processing Video... Please wait.");
+            const data = await vFile.arrayBuffer();
+            await ffmpeg.writeFile('input.mp4', new Uint8Array(data));
+            
+            const start = tIn.value;
+            const duration = tOut.value - tIn.value;
+
+            // Trim Command
+            await ffmpeg.exec(['-i', 'input.mp4', '-ss', `${start}`, '-t', `${duration}`, '-c', 'copy', 'output.mp4']);
+
+            const outData = await ffmpeg.readFile('output.mp4');
+            const blob = new Blob([outData.buffer], { type: 'video/mp4' });
+            const url = URL.createObjectURL(blob);
+            
+            const a = document.createElement('a');
+            a.href = url; a.download = 'VidCut_Edit.mp4'; a.click();
+            toast("✅ Video Saved Successfully!");
+        };
+
+        updateUI();
+    </script>
+</body>
+</html>
